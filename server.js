@@ -12,7 +12,7 @@ const io = new Server(server);
 const PORT = process.env.PORT || 10000;
 const SOLVER_API_URL = process.env.SOLVER_API_URL || 'https://cantarellasolver.me/task';
 const SOLVER_API_KEY = process.env.SOLVER_API_KEY;
-const SOLVER_MODE = process.env.SOLVER_MODE || 'iuam';
+const SOLVER_MODE = process.env.SOLVER_MODE || 'auto';
 const SOLVER_SITEKEY = process.env.SOLVER_SITEKEY || '';
 
 app.use(express.static(path.join(__dirname, 'public')));
@@ -21,20 +21,20 @@ app.use(express.json());
 app.get('/health', (req, res) => res.send('ok'));
 
 // ---------- Cloudflare solver ----------
-async function solveCloudflare(url) {
+async function solveCloudflare(url, mode, sitekey) {
   if (!SOLVER_API_KEY) {
     return { success: false, error: 'SOLVER_API_KEY is not configured on Render.' };
   }
-  if (!['turnstile', 'iuam'].includes(SOLVER_MODE)) {
-    return { success: false, error: 'SOLVER_MODE must be turnstile or iuam.' };
+  if (!['turnstile', 'iuam'].includes(mode)) {
+    return { success: false, error: 'Resolved solver mode must be turnstile or iuam.' };
   }
-  const payload = { mode: SOLVER_MODE, url };
-  if (SOLVER_MODE === 'turnstile') {
-    const sitekey = SOLVER_SITEKEY || await page.locator('[data-sitekey]').first().getAttribute('data-sitekey').catch(() => null);
-    if (!sitekey) {
+  const payload = { mode, url };
+  if (mode === 'turnstile') {
+    const resolvedSitekey = sitekey || SOLVER_SITEKEY;
+    if (!resolvedSitekey) {
       return { success: false, error: 'Turnstile sitekey not found. Set SOLVER_SITEKEY in Render.' };
     }
-    payload.sitekey = sitekey;
+    payload.sitekey = resolvedSitekey;
   }
   try {
     const r = await axios.post(SOLVER_API_URL, payload, {
@@ -91,14 +91,28 @@ async function gotoWithCloudflareBypass(url) {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
   currentUrl = page.url();
 
-  // Detect Cloudflare challenge
   const content = await page.content().catch(() => '');
-  const isChallenge = /Just a moment|security verification|cf-chl|Performing security|Cloudflare|verify you are not a bot/i.test(content);
+  const pageInfo = await page.evaluate(() => ({
+    title: document.title,
+    text: (document.body?.innerText || '').slice(0, 4000),
+    sitekey: document.querySelector('[data-sitekey]')?.getAttribute('data-sitekey') || '',
+    hasTurnstileResponse: Boolean(document.querySelector('[name="cf-turnstile-response"]')),
+  })).catch(() => ({}));
+  const challengeText = `${pageInfo.title || ''}\n${pageInfo.text || ''}\n${content}`;
+  const isChallenge = /Just a moment|security verification|cf-chl|Performing security|Cloudflare|verify you are not a bot/i.test(challengeText);
+  let solverMode = SOLVER_MODE;
 
   if (isChallenge) {
-    io.emit('status', { msg: 'Cloudflare challenge detected. Solving via API...' });
-    const sol = await solveCloudflare(url);
-    if (sol.success && SOLVER_MODE === 'turnstile') {
+    const isFullPageInterstitial = /Performing security verification|Just a moment|verify you are not a bot|checking your browser/i.test(challengeText);
+    if (solverMode === 'auto') {
+      solverMode = isFullPageInterstitial
+        ? 'iuam'
+        : ((pageInfo.sitekey || SOLVER_SITEKEY || pageInfo.hasTurnstileResponse) ? 'turnstile' : 'iuam');
+    }
+    const sitekey = pageInfo.sitekey || SOLVER_SITEKEY;
+    io.emit('status', { msg: `Detected ${solverMode} challenge. Calling solver...` });
+    const sol = await solveCloudflare(url, solverMode, sitekey);
+    if (sol.success && solverMode === 'turnstile') {
       try {
         const count = await applyTurnstileResponse(sol.token);
         if (!count) {
@@ -110,7 +124,7 @@ async function gotoWithCloudflareBypass(url) {
         io.emit('status', { msg: 'Could not apply Turnstile token: ' + e.message });
         return currentUrl;
       }
-    } else if (sol.success && SOLVER_MODE === 'iuam') {
+    } else if (sol.success && solverMode === 'iuam') {
       try {
         const target = new URL(url);
         await page.context().addCookies([{
@@ -133,7 +147,7 @@ async function gotoWithCloudflareBypass(url) {
       return currentUrl;
     }
   }
-  if (!isChallenge || SOLVER_MODE === 'iuam') {
+  if (!isChallenge || solverMode === 'iuam') {
     io.emit('status', { msg: 'Loaded: ' + currentUrl });
   }
   return currentUrl;
