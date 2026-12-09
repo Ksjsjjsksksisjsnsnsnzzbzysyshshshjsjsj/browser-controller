@@ -12,7 +12,7 @@ const io = new Server(server);
 const PORT = process.env.PORT || 10000;
 const SOLVER_API_URL = process.env.SOLVER_API_URL || 'https://cantarellasolver.me/task';
 const SOLVER_API_KEY = process.env.SOLVER_API_KEY;
-const SOLVER_MODE = process.env.SOLVER_MODE || 'turnstile';
+const SOLVER_MODE = process.env.SOLVER_MODE || 'iuam';
 const SOLVER_SITEKEY = process.env.SOLVER_SITEKEY || '';
 
 app.use(express.static(path.join(__dirname, 'public')));

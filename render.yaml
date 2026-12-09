@@ -12,7 +12,7 @@ services:
       - key: SOLVER_API_KEY
         sync: false
       - key: SOLVER_MODE
-        value: "turnstile"
+        value: "iuam"
       - key: SOLVER_SITEKEY
         sync: false
       - key: PORT
