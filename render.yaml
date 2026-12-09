@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: browser-controller
+    runtime: node
+    plan: free
+    buildCommand: npm install && npx playwright install chromium --with-deps
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: SOLVER_API_URL
+        value: "https://cantarellasolver.me/task"
+      - key: SOLVER_API_KEY
+        value: "70b94888b8c78839fdeb592c33a4461d"
+      - key: PORT
+        value: "10000"
