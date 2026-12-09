@@ -11,7 +11,7 @@ const io = new Server(server);
 
 const PORT = process.env.PORT || 10000;
 const SOLVER_API_URL = process.env.SOLVER_API_URL || 'https://cantarellasolver.me/task';
-const SOLVER_API_KEY = process.env.SOLVER_API_KEY || '70b94888b8c78839fdeb592c33a4461d';
+const SOLVER_API_KEY = process.env.SOLVER_API_KEY;
 
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.json());
@@ -20,6 +20,9 @@ app.get('/health', (req, res) => res.send('ok'));
 
 // ---------- Cloudflare solver ----------
 async function solveCloudflare(url) {
+  if (!SOLVER_API_KEY) {
+    return { success: false, error: 'SOLVER_API_KEY is not configured on Render.' };
+  }
   const payload = { mode: 'iuam', url };
   try {
     const r = await axios.post(SOLVER_API_URL, payload, {
@@ -27,10 +30,10 @@ async function solveCloudflare(url) {
       timeout: 90000,
     });
     const result = r.data;
-    if (result.status === 'completed') {
+    if (result?.status === 'completed' && typeof result.token === 'string' && result.token.trim()) {
       return { success: true, token: result.token };
     }
-    return { success: false, error: 'Solver status: ' + result.status };
+    return { success: false, error: 'Solver status: ' + (result?.status || 'missing status or token') };
   } catch (e) {
     return { success: false, error: e.message };
   }
@@ -84,21 +87,30 @@ async function gotoWithCloudflareBypass(url) {
     io.emit('status', { msg: 'Cloudflare challenge detected. Solving via API...' });
     const sol = await solveCloudflare(url);
     if (sol.success) {
-      io.emit('status', { msg: 'Solver returned token. Applying cookie...' });
-      // Apply cf_clearance cookie if present in token (token may be a cookie string)
+      io.emit('status', { msg: 'Solver returned a token. Applying clearance cookie...' });
       try {
-        const cookies = await page.context().cookies();
-        const cfCookie = cookies.find(c => c.name === 'cf_clearance');
-        if (cfCookie) {
-          await page.context().addCookies([{ ...cfCookie, value: sol.token }]);
-        }
-      } catch (e) {}
+        const target = new URL(url);
+        await page.context().addCookies([{
+          name: 'cf_clearance',
+          value: String(sol.token),
+          domain: target.hostname,
+          path: '/',
+          secure: target.protocol === 'https:',
+          httpOnly: true,
+          sameSite: target.protocol === 'https:' ? 'None' : 'Lax',
+        }]);
+      } catch (e) {
+        io.emit('status', { msg: 'Could not apply solver token: ' + e.message });
+        return currentUrl;
+      }
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
       currentUrl = page.url();
     } else {
       io.emit('status', { msg: 'Solver failed: ' + sol.error });
+      return currentUrl;
     }
   }
+  io.emit('status', { msg: 'Loaded: ' + currentUrl });
   return currentUrl;
 }
 
@@ -109,18 +121,18 @@ async function screenshot() {
 async function broadcast() {
   if (!page) return;
   const shot = await screenshot();
-  if (shot) io.emit('screenshot', shot.toString('base64'));
+  if (shot) io.emit('snapshot', shot.toString('base64'));
   io.emit('url', page.url());
 }
 
 // ---------- Socket control ----------
 io.on('connection', (socket) => {
   socket.emit('status', { msg: 'Connected. Browser idle.' });
+  if (page) broadcast();
 
   socket.on('goto', async (url) => {
     io.emit('status', { msg: 'Navigating to ' + url });
-    const finalUrl = await gotoWithCloudflareBypass(url);
-    io.emit('status', { msg: 'Loaded: ' + finalUrl });
+    await gotoWithCloudflareBypass(url);
     await broadcast();
   });
 
@@ -181,7 +193,7 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('screenshot', async () => {
+  socket.on('snapshot', async () => {
     await broadcast();
   });
 });

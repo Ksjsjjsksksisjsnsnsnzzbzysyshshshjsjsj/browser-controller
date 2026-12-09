@@ -38,7 +38,7 @@
     <button class="secondary" onclick="send('reload')">⟳ Reload</button>
     <input id="urlInput" placeholder="Enter URL (e.g. https://moon.com)">
     <button onclick="navigate()">Go</button>
-    <button class="danger" onclick="send('screenshot')">📷 Screenshot</button>
+    <button class="danger" onclick="send('snapshot')">📷 Snapshot</button>
   </div>
   <div class="main">
     <div class="screen">
@@ -87,7 +87,7 @@
     badge.className = 'badge ok';
   });
 
-  socket.on('screenshot', (b64) => {
+  socket.on('snapshot', (b64) => {
     img.src = 'data:image/jpeg;base64,' + b64;
   });
 

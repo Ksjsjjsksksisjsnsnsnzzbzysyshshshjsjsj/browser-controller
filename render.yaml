@@ -10,7 +10,7 @@ services:
       - key: SOLVER_API_URL
         value: "https://cantarellasolver.me/task"
       - key: SOLVER_API_KEY
-        value: "70b94888b8c78839fdeb592c33a4461d"
+        sync: false
       - key: PORT
         value: "10000"
       - key: PLAYWRIGHT_BROWSERS_PATH
