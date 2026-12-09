@@ -3,7 +3,7 @@ services:
     name: browser-controller
     runtime: node
     plan: free
-    buildCommand: npm install && npx playwright install chromium --with-deps
+    buildCommand: npm install && npx playwright install chromium
     startCommand: npm start
     healthCheckPath: /health
     envVars:
