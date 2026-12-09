@@ -12,6 +12,8 @@ const io = new Server(server);
 const PORT = process.env.PORT || 10000;
 const SOLVER_API_URL = process.env.SOLVER_API_URL || 'https://cantarellasolver.me/task';
 const SOLVER_API_KEY = process.env.SOLVER_API_KEY;
+const SOLVER_MODE = process.env.SOLVER_MODE || 'turnstile';
+const SOLVER_SITEKEY = process.env.SOLVER_SITEKEY || '';
 
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.json());
@@ -23,7 +25,17 @@ async function solveCloudflare(url) {
   if (!SOLVER_API_KEY) {
     return { success: false, error: 'SOLVER_API_KEY is not configured on Render.' };
   }
-  const payload = { mode: 'iuam', url };
+  if (!['turnstile', 'iuam'].includes(SOLVER_MODE)) {
+    return { success: false, error: 'SOLVER_MODE must be turnstile or iuam.' };
+  }
+  const payload = { mode: SOLVER_MODE, url };
+  if (SOLVER_MODE === 'turnstile') {
+    const sitekey = SOLVER_SITEKEY || await page.locator('[data-sitekey]').first().getAttribute('data-sitekey').catch(() => null);
+    if (!sitekey) {
+      return { success: false, error: 'Turnstile sitekey not found. Set SOLVER_SITEKEY in Render.' };
+    }
+    payload.sitekey = sitekey;
+  }
   try {
     const r = await axios.post(SOLVER_API_URL, payload, {
       headers: { 'Wuwa-Api-Key': SOLVER_API_KEY },
@@ -86,8 +98,19 @@ async function gotoWithCloudflareBypass(url) {
   if (isChallenge) {
     io.emit('status', { msg: 'Cloudflare challenge detected. Solving via API...' });
     const sol = await solveCloudflare(url);
-    if (sol.success) {
-      io.emit('status', { msg: 'Solver returned a token. Applying clearance cookie...' });
+    if (sol.success && SOLVER_MODE === 'turnstile') {
+      try {
+        const count = await applyTurnstileResponse(sol.token);
+        if (!count) {
+          io.emit('status', { msg: 'Solver returned a token, but this page has no cf-turnstile-response field.' });
+          return currentUrl;
+        }
+        io.emit('status', { msg: 'Turnstile token inserted. Submit the site form to validate it.' });
+      } catch (e) {
+        io.emit('status', { msg: 'Could not apply Turnstile token: ' + e.message });
+        return currentUrl;
+      }
+    } else if (sol.success && SOLVER_MODE === 'iuam') {
       try {
         const target = new URL(url);
         await page.context().addCookies([{
@@ -99,23 +122,37 @@ async function gotoWithCloudflareBypass(url) {
           httpOnly: true,
           sameSite: target.protocol === 'https:' ? 'None' : 'Lax',
         }]);
+        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+        currentUrl = page.url();
       } catch (e) {
         io.emit('status', { msg: 'Could not apply solver token: ' + e.message });
         return currentUrl;
       }
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
-      currentUrl = page.url();
     } else {
       io.emit('status', { msg: 'Solver failed: ' + sol.error });
       return currentUrl;
     }
   }
-  io.emit('status', { msg: 'Loaded: ' + currentUrl });
+  if (!isChallenge || SOLVER_MODE === 'iuam') {
+    io.emit('status', { msg: 'Loaded: ' + currentUrl });
+  }
   return currentUrl;
 }
 
 async function screenshot() {
   return await page.screenshot({ type: 'jpeg', quality: 60 }).catch(() => null);
+}
+
+async function applyTurnstileResponse(token) {
+  return page.evaluate((value) => {
+    const fields = document.querySelectorAll('input[name="cf-turnstile-response"], textarea[name="cf-turnstile-response"]');
+    fields.forEach((field) => {
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    return fields.length;
+  }, token);
 }
 
 async function broadcast() {

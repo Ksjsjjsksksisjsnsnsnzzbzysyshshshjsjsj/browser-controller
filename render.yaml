@@ -11,6 +11,10 @@ services:
         value: "https://cantarellasolver.me/task"
       - key: SOLVER_API_KEY
         sync: false
+      - key: SOLVER_MODE
+        value: "turnstile"
+      - key: SOLVER_SITEKEY
+        sync: false
       - key: PORT
         value: "10000"
       - key: PLAYWRIGHT_BROWSERS_PATH
